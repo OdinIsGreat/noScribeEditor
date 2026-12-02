@@ -107,6 +107,31 @@ def timestamp_to_string(start, stop):
     # returns "HH:MM:SS - HH:MM:SS"    
     return ms_to_str(start) + ' - ' + ms_to_str(stop)
 
+# Helpers for the audio_source meta tag
+
+def audio_source_to_meta(audio_path: str, transcript_path: str) -> str:
+    """Return the audio path as stored in the transcript: relative to the
+    transcript's folder, so the link survives moving both files together.
+    Falls back to the absolute path if no relative path exists (e.g. the
+    files are on different drives on Windows)."""
+    try:
+        rel = os.path.relpath(os.path.abspath(audio_path),
+                              os.path.dirname(os.path.abspath(transcript_path)))
+    except ValueError:
+        return os.path.abspath(audio_path)
+    # forward slashes work on all platforms, so the transcript stays portable
+    return rel.replace(os.sep, '/')
+
+def audio_source_from_meta(content: str, transcript_path: str) -> str:
+    """Resolve the audio_source meta content to an absolute path. Relative
+    paths are relative to the transcript's folder; absolute paths (written
+    by older versions) are returned unchanged."""
+    if not content:
+        return ''
+    if os.path.isabs(content):
+        return content
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(transcript_path)), content))
+
 # Helper for text only output
         
 def html_node_to_text(node: AdvancedHTMLParser.AdvancedTag) -> str:
@@ -815,7 +840,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
                 # get path to audio source from html:
                 tags = parser.head.getElementsByName("audio_source")
-                if (len(tags) == 0) or (not os.path.exists(tags[0].content)): # audio source moved or missing
+                audio_source = audio_source_from_meta(tags[0].content, path) if len(tags) > 0 else ''
+                if (audio_source == '') or (not os.path.exists(audio_source)): # audio source moved or missing
                     ret = QtWidgets.QMessageBox.warning(self, "noScribeEdit", 
                                                 "Audio source file not found.\n"
                                                 "Do you want to search for it?",
@@ -829,7 +855,7 @@ class MainWindow(QtWidgets.QMainWindow):
                             self.status.clearMessage()
                             return
                 else:
-                    self.audio_source = tags[0].content
+                    self.audio_source = audio_source
                     if not self._load_audio():
                         self.audio_source = None
                                     
@@ -986,7 +1012,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.audio_source:
             audio_tag = parser.createElement("meta")
             audio_tag.name = "audio_source"
-            audio_tag.content = self.audio_source
+            audio_tag.content = audio_source_to_meta(self.audio_source, path)
             parser.head.appendChild(audio_tag)
 
         # add css-styles, especially for MS Word
